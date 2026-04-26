@@ -1,0 +1,7 @@
+PyQt5==5.15.11
+Pillow==12.1.1
+rembg==2.0.74
+numpy==2.4.4
+PyInstaller==6.19.0
+onnxruntime
+opencv-python
