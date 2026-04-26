@@ -7,6 +7,7 @@
 
 import os
 import sys
+import tempfile
 from PIL import Image, ImageFilter, ImageEnhance
 import numpy as np
 
@@ -63,8 +64,10 @@ class ImageProcessor:
             
             # 5. 保存结果
             if output_path is None:
-                base_name = os.path.splitext(os.path.basename(image_path))[0]
-                output_path = os.path.join(os.path.dirname(image_path), f"{base_name}_processed.png")
+                # 创建临时文件保存处理结果
+                temp_file = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+                output_path = temp_file.name
+                temp_file.close()
             
             # 确保输出目录存在
             output_dir = os.path.dirname(output_path)

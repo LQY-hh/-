@@ -65,6 +65,9 @@ class MainWindow(QMainWindow):
         self.pet_instance = None
         self.is_dark_mode = False
         self.bg_threshold = 200  # 默认背景阈值
+        self.original_pixmap = None  # 存储原始图片的pixmap
+        self.processed_pixmap = None  # 存储处理后图片的pixmap
+        self.zoom_factors = {"original": 1.0, "processed": 1.0}  # 存储缩放因子
         
         # 创建菜单栏
         self.create_menu_bar()
@@ -249,13 +252,6 @@ class MainWindow(QMainWindow):
         self.erase_btn.clicked.connect(lambda: self.start_refine_mode("erase"))
         self.erase_btn.setEnabled(False)
         refine_layout.addWidget(self.erase_btn)
-        
-        self.restore_btn = QPushButton("恢复主体")
-        self.restore_btn.setFixedSize(80, 30)
-        self.restore_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #e0e0e0; color: #333; border: 1px solid #ddd;")
-        self.restore_btn.clicked.connect(lambda: self.start_refine_mode("restore"))
-        self.restore_btn.setEnabled(False)
-        refine_layout.addWidget(self.restore_btn)
         processed_control_layout.addLayout(refine_layout)
         
         preview_layout.addLayout(processed_control_layout, 2, 1)
@@ -264,8 +260,8 @@ class MainWindow(QMainWindow):
         original_scroll = QScrollArea()
         original_scroll.setFixedSize(350, 350)
         original_scroll.setWidgetResizable(True)
-        original_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        original_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        original_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        original_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         
         self.original_label = QLabel()
         self.original_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -273,8 +269,8 @@ class MainWindow(QMainWindow):
         self.original_label.customContextMenuRequested.connect(self.show_original_context_menu)
         # 添加背景网格
         self.original_label.setStyleSheet("background-color: #f0f0f0;")
-        # 设置图片自动缩放
-        self.original_label.setScaledContents(True)
+        # 设置最小大小，确保能够显示图片
+        self.original_label.setMinimumSize(350, 350)
         original_scroll.setWidget(self.original_label)
         preview_layout.addWidget(original_scroll, 3, 0)
         
@@ -282,15 +278,15 @@ class MainWindow(QMainWindow):
         processed_scroll = QScrollArea()
         processed_scroll.setFixedSize(350, 350)
         processed_scroll.setWidgetResizable(True)
-        processed_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-        processed_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        processed_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        processed_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         
         self.processed_label = QLabel()
         self.processed_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # 添加背景网格
         self.processed_label.setStyleSheet("background-color: #f0f0f0;")
-        # 设置图片自动缩放
-        self.processed_label.setScaledContents(True)
+        # 设置最小大小，确保能够显示图片
+        self.processed_label.setMinimumSize(350, 350)
         processed_scroll.setWidget(self.processed_label)
         preview_layout.addWidget(processed_scroll, 3, 1)
         
@@ -352,8 +348,15 @@ class MainWindow(QMainWindow):
                         QMessageBox.critical(self, "错误", "导入失败，请选择有效的图片文件（支持JPG/PNG/WEBP）")
                         return
                     
-                    # 显示完整原始图片，不进行缩放
-                    self.original_label.setPixmap(pixmap)
+                    # 保存原始pixmap
+                    self.original_pixmap = pixmap
+                    # 重置缩放因子
+                    self.zoom_factors["original"] = 1.0
+                    # 根据预览区域大小自动缩放图片，保持宽高比
+                    preview_width = 350  # 预览区域宽度
+                    preview_height = 350  # 预览区域高度
+                    scaled_pixmap = pixmap.scaled(preview_width, preview_height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    self.original_label.setPixmap(scaled_pixmap)
                     logging.info("图片显示成功")
                     
                     # 显示导入成功提示（改为状态栏提示，避免弹窗打断）
@@ -403,9 +406,6 @@ class MainWindow(QMainWindow):
         self.erase_btn.setEnabled(False)
         self.erase_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #cccccc; color: #333; border: 1px solid #ddd;")
         
-        self.restore_btn.setEnabled(False)
-        self.restore_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #cccccc; color: #333; border: 1px solid #ddd;")
-        
         # 创建处理线程
         self.thread = ProcessThread(self.input_image_path, self.bg_threshold)
         self.thread.progress.connect(self.update_progress)
@@ -419,9 +419,8 @@ class MainWindow(QMainWindow):
         self.threshold_value_label.setText(f"{value}")
         # 更新状态栏消息
         self.status_bar.showMessage(f"调整抠图强度至: {value}")
-        # 实时预览反馈：自动重新处理图片
-        if self.input_image_path:
-            self.process_image()
+        # 移除自动重新处理图片的逻辑，仅更新参数
+        # 用户需要手动点击"生成抠图效果"按钮来应用新的强度值
     
     def update_progress(self, value):
         """更新进度条"""
@@ -439,8 +438,16 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "错误", "处理后图片加载失败")
             return
         
-        pixmap = pixmap.scaled(350, 350, Qt.AspectRatioMode.KeepAspectRatio)
-        self.processed_label.setPixmap(pixmap)
+        # 保存原始处理后pixmap
+        self.processed_pixmap = pixmap
+        # 重置缩放因子
+        self.zoom_factors["processed"] = 1.0
+        # 根据预览区域大小自动缩放图片，保持宽高比
+        preview_width = 350  # 预览区域宽度
+        preview_height = 350  # 预览区域高度
+        scaled_pixmap = pixmap.scaled(preview_width, preview_height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        # 显示处理后图片
+        self.processed_label.setPixmap(scaled_pixmap)
         logging.info("处理后图片显示成功")
         
         # 启用按钮并恢复样式
@@ -458,9 +465,6 @@ class MainWindow(QMainWindow):
         
         self.erase_btn.setEnabled(True)
         self.erase_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #e0e0e0; color: #333; border: 1px solid #ddd;")
-        
-        self.restore_btn.setEnabled(True)
-        self.restore_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #e0e0e0; color: #333; border: 1px solid #ddd;")
         
         # 隐藏进度条
         self.progress_bar.setVisible(False)
@@ -515,9 +519,6 @@ class MainWindow(QMainWindow):
         
         self.erase_btn.setEnabled(False)
         self.erase_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #cccccc; color: #333; border: 1px solid #ddd;")
-        
-        self.restore_btn.setEnabled(False)
-        self.restore_btn.setStyleSheet("padding: 5px; border-radius: 4px; font-size: 14px; background-color: #cccccc; color: #333; border: 1px solid #ddd;")
         
         # 更新状态栏
         self.status_bar.showMessage("错误")
@@ -661,11 +662,19 @@ class MainWindow(QMainWindow):
 
     def zoom_image(self, label, factor):
         """缩放图片"""
-        if label.pixmap():
-            pixmap = label.pixmap()
-            new_width = int(pixmap.width() * factor)
-            new_height = int(pixmap.height() * factor)
-            scaled_pixmap = pixmap.scaled(new_width, new_height, Qt.AspectRatioMode.KeepAspectRatio)
+        if label == self.original_label and self.original_pixmap:
+            # 基于原始图片缩放
+            self.zoom_factors["original"] *= factor
+            new_width = int(self.original_pixmap.width() * self.zoom_factors["original"])
+            new_height = int(self.original_pixmap.height() * self.zoom_factors["original"])
+            scaled_pixmap = self.original_pixmap.scaled(new_width, new_height, Qt.AspectRatioMode.KeepAspectRatio)
+            label.setPixmap(scaled_pixmap)
+        elif label == self.processed_label and self.processed_pixmap:
+            # 基于原始处理后图片缩放
+            self.zoom_factors["processed"] *= factor
+            new_width = int(self.processed_pixmap.width() * self.zoom_factors["processed"])
+            new_height = int(self.processed_pixmap.height() * self.zoom_factors["processed"])
+            scaled_pixmap = self.processed_pixmap.scaled(new_width, new_height, Qt.AspectRatioMode.KeepAspectRatio)
             label.setPixmap(scaled_pixmap)
     
     def show_original_context_menu(self, pos):
@@ -785,10 +794,8 @@ class MainWindow(QMainWindow):
         
         self.refine_mode = True
         self.refine_mode_type = mode
-        if mode == "erase":
-            self.status_bar.showMessage("擦除模式：请在图片上拖动擦除残留背景")
-        else:
-            self.status_bar.showMessage("恢复模式：请在图片上拖动恢复误删的主体")
+        # 只处理擦除模式，因为已经移除了恢复主体功能
+        self.status_bar.showMessage("擦除模式：请在图片上拖动擦除残留背景")
         
         # 为处理后图片标签添加鼠标事件处理
         self.processed_label.mousePressEvent = self.on_processed_label_mouse_press
@@ -861,13 +868,9 @@ class MainWindow(QMainWindow):
                 for y in range(y1, y2):
                     for x in range(x1, x2):
                         if 0 <= x < img_width and 0 <= y < img_height:
-                            if self.refine_mode_type == "erase":
-                                # 擦除背景：设置为透明
-                                data[x, y] = (255, 255, 255, 0)
-                            else:
-                                # 恢复主体：设置为不透明
-                                r, g, b, a = data[x, y]
-                                data[x, y] = (r, g, b, 255)
+                            # 只执行擦除操作，因为已经移除了恢复主体功能
+                            # 擦除背景：设置为透明
+                            data[x, y] = (255, 255, 255, 0)
                 
                 # 保存微调后的图片
                 import tempfile
